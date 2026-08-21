@@ -35,7 +35,26 @@ app.get('/health', (req, res) => res.send('ok'));
 // so this server always fetches the right origin, no matter which
 // CloudFront distribution or domain the stream happens to use.
 app.get('/proxy', async (req, res) => {
-    const targetUrl = req.query.url;
+    // Don't rely on express's parsed req.query.url — if the caller
+    // forgot to encodeURIComponent() the target URL, express's query
+    // parser truncates at the first unescaped '&' (e.g. CloudFront's
+    // own &Key-Pair-Id=...&Policy=... get cut off, breaking the
+    // signature). Instead, grab everything after "url=" as one piece,
+    // then decode it. Works whether the caller sent it encoded or raw.
+    const rawQuery = req.url.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+    const marker = 'url=';
+    const markerIdx = rawQuery.indexOf(marker);
+    if (markerIdx === -1) {
+        return res.status(400).send('Missing ?url= parameter');
+    }
+
+    let targetUrl = rawQuery.slice(markerIdx + marker.length);
+    try {
+        targetUrl = decodeURIComponent(targetUrl);
+    } catch (e) {
+        // Not percent-encoded (or malformed) — use as received
+    }
+
     if (!targetUrl) {
         return res.status(400).send('Missing ?url= parameter');
     }
