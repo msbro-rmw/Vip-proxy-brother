@@ -3,9 +3,9 @@ const express = require('express');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// The CDN origin to forward requests to. Change this in Render's
-// environment variables (CDN_ORIGIN) whenever the source changes —
-// no code edit needed.
+// Legacy fallback origin — only used by the old-style domain-swap route
+// below. The new /proxy?url= route (used by the player) doesn't need
+// this at all, so CDN domain mismatches can't happen anymore.
 const CDN_ORIGIN = (process.env.CDN_ORIGIN || 'https://d3m1sq3dodf0v9.cloudfront.net').replace(/\/+$/, '');
 
 // ---- CORS (allow the player, hosted anywhere, to fetch through us) ----
@@ -24,24 +24,21 @@ app.get('/', (req, res) => {
     res.json({
         status: 'ok',
         message: 'HLS proxy is running',
-        forwarding_to: CDN_ORIGIN
+        mode: 'dynamic (?url=) — no fixed CDN_ORIGIN required'
     });
 });
 
-// Health check (useful for Render's health check config)
 app.get('/health', (req, res) => res.send('ok'));
 
-// ---- Main proxy handler ----
-// Forwards any path+query straight to CDN_ORIGIN.
-// If the response is an .m3u8 playlist, rewrite relative lines so
-// they keep the original signed query string (needed because
-// CloudFront signed-URL policies usually cover the whole path with
-// a wildcard, and relative segment/sub-playlist lines in the
-// manifest don't carry the signature by themselves).
-app.get(/^\/(.*)/, async (req, res) => {
-    const targetPath = req.params[0] || '';
-    const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const targetUrl = `${CDN_ORIGIN}/${targetPath}${queryString}`;
+// ---- NEW: dynamic proxy route ----
+// Player sends the FULL original URL (any CDN/domain) as ?url=...
+// so this server always fetches the right origin, no matter which
+// CloudFront distribution or domain the stream happens to use.
+app.get('/proxy', async (req, res) => {
+    const targetUrl = req.query.url;
+    if (!targetUrl) {
+        return res.status(400).send('Missing ?url= parameter');
+    }
 
     try {
         const upstreamHeaders = {};
@@ -56,16 +53,16 @@ app.get(/^\/(.*)/, async (req, res) => {
         }
 
         const contentType = upstream.headers.get('content-type') || '';
-        const isPlaylist = targetPath.endsWith('.m3u8') || contentType.includes('mpegurl') || contentType.includes('vnd.apple.mpegurl');
+        const isPlaylist = targetUrl.split('?')[0].endsWith('.m3u8') || contentType.includes('mpegurl') || contentType.includes('vnd.apple.mpegurl');
 
         if (isPlaylist) {
             const text = await upstream.text();
-            const rewritten = rewritePlaylist(text, queryString);
+            const rewritten = rewritePlaylist(text, targetUrl);
             res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
             return res.send(rewritten);
         }
 
-        // Non-playlist (segments, keys, etc.) — stream through as-is
+        // Segments, keys, etc. — stream through as-is
         res.status(upstream.status);
         if (contentType) res.setHeader('Content-Type', contentType);
         const contentLength = upstream.headers.get('content-length');
@@ -84,27 +81,60 @@ app.get(/^\/(.*)/, async (req, res) => {
     }
 });
 
-// Appends the original query string to any relative (non-comment,
-// non-absolute-URL) line in an HLS playlist so segments and
-// sub-playlists keep the signature when the browser resolves them
-// against this proxy's URL.
-function rewritePlaylist(text, queryString) {
-    if (!queryString) return text;
-
+// Rewrites every relative/absolute reference inside an m3u8 playlist
+// (segments, sub-playlists, keys) so they route back through THIS
+// proxy's /proxy?url= endpoint, resolved to an absolute URL first —
+// keeps the signed query string alive and works for any domain.
+function rewritePlaylist(text, sourceUrl) {
     return text
         .split('\n')
         .map((line) => {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith('#')) return line; // comments/tags untouched
-            if (/^https?:\/\//i.test(trimmed)) return line;       // already absolute, leave it
-            if (trimmed.includes('?')) return line;                // already has its own query
 
-            return trimmed + queryString;
+            let absolute;
+            try {
+                absolute = new URL(trimmed, sourceUrl).toString();
+            } catch (e) {
+                return line; // not a URL-like line, leave untouched
+            }
+
+            return '/proxy?url=' + encodeURIComponent(absolute);
         })
         .join('\n');
 }
 
+// ---- LEGACY: old domain-swap route (kept for backward compatibility) ----
+// Only used if something still calls the proxy without /proxy?url=.
+// Forwards path+query straight to the fixed CDN_ORIGIN above.
+app.get(/^\/(.+\.(m3u8|ts|key))$/i, async (req, res) => {
+    const targetPath = req.params[0] || '';
+    const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const targetUrl = `${CDN_ORIGIN}/${targetPath}${queryString}`;
+
+    try {
+        const upstream = await fetch(targetUrl);
+        if (!upstream.ok && upstream.status !== 206) {
+            res.status(upstream.status);
+            return res.send(await upstream.text().catch(() => `Upstream returned ${upstream.status}`));
+        }
+        const contentType = upstream.headers.get('content-type') || '';
+        const isPlaylist = targetPath.endsWith('.m3u8');
+        if (isPlaylist) {
+            const text = await upstream.text();
+            res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+            return res.send(rewritePlaylist(text, targetUrl));
+        }
+        res.status(upstream.status);
+        if (contentType) res.setHeader('Content-Type', contentType);
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        res.send(buffer);
+    } catch (err) {
+        res.status(502).send('Bad gateway: ' + err.message);
+    }
+});
+
 app.listen(PORT, () => {
     console.log(`HLS proxy listening on port ${PORT}`);
-    console.log(`Forwarding to: ${CDN_ORIGIN}`);
+    console.log(`Dynamic mode active — use /proxy?url=<encoded m3u8 url>`);
 });
