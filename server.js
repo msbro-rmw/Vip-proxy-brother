@@ -86,6 +86,11 @@ app.get('/proxy', async (req, res) => {
 // proxy's /proxy?url= endpoint, resolved to an absolute URL first —
 // keeps the signed query string alive and works for any domain.
 function rewritePlaylist(text, sourceUrl) {
+    let sourceQuery = '';
+    try {
+        sourceQuery = new URL(sourceUrl).search; // e.g. "?Signature=...&Key-Pair-Id=...&Policy=..."
+    } catch (e) { /* ignore, leave sourceQuery empty */ }
+
     return text
         .split('\n')
         .map((line) => {
@@ -94,12 +99,21 @@ function rewritePlaylist(text, sourceUrl) {
 
             let absolute;
             try {
-                absolute = new URL(trimmed, sourceUrl).toString();
+                absolute = new URL(trimmed, sourceUrl);
             } catch (e) {
                 return line; // not a URL-like line, leave untouched
             }
 
-            return '/proxy?url=' + encodeURIComponent(absolute);
+            // Relative lines (segments, sub-playlists) don't inherit the
+            // parent m3u8's query string automatically. CloudFront signed
+            // URLs here use a wildcard resource policy, so the SAME
+            // signature works for every file under that path — reattach
+            // it when the line doesn't already have its own query.
+            if (!absolute.search && sourceQuery) {
+                absolute.search = sourceQuery;
+            }
+
+            return '/proxy?url=' + encodeURIComponent(absolute.toString());
         })
         .join('\n');
 }
