@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: hls-proxy-backend
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: CDN_ORIGIN
+        value: https://d3m1sq3dodf0v9.cloudfront.net
