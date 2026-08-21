@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>PW Live Player</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body {
+    width:100%; min-height:100%; background:#0a0e17;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    color:#e6e9f0;
+}
+.app { max-width:640px; margin:0 auto; padding:16px 16px 40px; }
+
+/* ---- Header card ---- */
+.header-card {
+    background:#121826; border:1px solid #1e2536; border-radius:14px;
+    padding:16px; display:flex; align-items:center; gap:12px; margin-bottom:16px;
+}
+.app-icon {
+    width:46px; height:46px; border-radius:12px; flex-shrink:0;
+    background:linear-gradient(135deg,#6a5cff,#3b82f6);
+    display:flex; align-items:center; justify-content:center; font-size:20px;
+}
+.header-text { flex:1; min-width:0; }
+.header-title { font-size:17px; font-weight:700; }
+.header-sub { font-size:12px; color:#8891a5; margin-top:2px; }
+.status-badge {
+    display:flex; align-items:center; gap:6px; padding:5px 12px; border-radius:20px;
+    font-size:12px; font-weight:600; white-space:nowrap; flex-shrink:0;
+}
+.status-badge.on { background:rgba(34,197,94,0.12); color:#22c55e; }
+.status-badge.off { background:rgba(148,163,184,0.12); color:#94a3b8; }
+.status-dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
+.status-badge.on .status-dot { animation:blink 1.2s ease-in-out infinite; }
+@keyframes blink { 0%,100%{opacity:1;} 50%{opacity:0.25;} }
+
+/* ---- Controls card ---- */
+.controls-card {
+    background:#121826; border:1px solid #1e2536; border-radius:14px;
+    padding:16px; margin-bottom:16px;
+}
+.field-label { font-size:12.5px; color:#8891a5; margin-bottom:8px; }
+.proxy-input {
+    width:100%; background:#0a0e17; border:1px solid #232a3d; border-radius:10px;
+    padding:12px 14px; color:#e6e9f0; font-size:13.5px; outline:none; margin-bottom:14px;
+}
+.proxy-input::placeholder { color:#4b5568; }
+.proxy-input:focus { border-color:#6a5cff; }
+
+.btn-row { display:flex; gap:10px; margin-bottom:10px; }
+.btn {
+    flex:1; border:none; border-radius:10px; padding:13px 14px; font-size:14.5px;
+    font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center;
+    gap:8px; transition:opacity 0.15s;
+}
+.btn:active { opacity:0.75; }
+.btn:disabled { opacity:0.4; cursor:not-allowed; }
+.btn-play { background:linear-gradient(135deg,#7c6cff,#5b8dff); color:#fff; }
+.btn-stop { background:#1a2133; color:#c3c9d6; border:1px solid #232a3d; }
+.btn-debug {
+    width:100%; background:#1a2133; color:#c3c9d6; border:1px solid #232a3d;
+    border-radius:10px; padding:13px 14px; font-size:14px; font-weight:600;
+    cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px;
+}
+.btn-debug.active { background:rgba(106,92,255,0.15); border-color:#6a5cff; color:#a89bff; }
+
+/* ---- Player card ---- */
+.player-card {
+    background:#000; border:1px solid #1e2536; border-radius:14px; overflow:hidden; margin-bottom:16px;
+}
+.player-wrapper { position:relative; width:100%; aspect-ratio:16/9; background:#000; display:flex; align-items:center; justify-content:center; }
+#video { width:100%; height:100%; object-fit:contain; background:#000; }
+
+.top-bar {
+    position:absolute; top:0; left:0; right:0; display:flex; align-items:center;
+    justify-content:space-between; padding:10px 12px; z-index:10; pointer-events:none;
+    background:linear-gradient(to bottom, rgba(0,0,0,0.6), transparent);
+}
+.live-badge {
+    display:flex; align-items:center; gap:7px; background:rgba(0,0,0,0.55);
+    padding:4px 10px; border-radius:5px; pointer-events:auto;
+}
+.live-dot { width:7px; height:7px; background:#ff2d2d; border-radius:50%; animation:blink 1s ease-in-out infinite; }
+.live-text { font-size:11px; font-weight:700; letter-spacing:0.5px; }
+.domain-text { font-size:11px; color:rgba(255,255,255,0.65); max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.quality-select {
+    pointer-events:auto; background:rgba(0,0,0,0.55); color:#fff; border:1px solid rgba(255,255,255,0.2);
+    border-radius:6px; font-size:11.5px; padding:4px 8px; outline:none;
+}
+.quality-select option { background:#121826; color:#fff; }
+
+.loading {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    color:rgba(255,255,255,0.6); font-size:13px; z-index:1; text-align:center; max-width:80%;
+}
+.spinner {
+    width:30px; height:30px; margin:0 auto 12px;
+    border:2px solid rgba(255,255,255,0.08); border-top:2px solid rgba(255,255,255,0.3);
+    border-radius:50%; animation:spin 0.7s linear infinite;
+}
+@keyframes spin { 0%{transform:rotate(0deg);} 100%{transform:rotate(360deg);} }
+
+.tap-play {
+    position:absolute; z-index:15; background:rgba(255,255,255,0.15); color:#fff;
+    border:1px solid rgba(255,255,255,0.4); padding:10px 20px; border-radius:8px;
+    font-size:14px; cursor:pointer; display:none;
+}
+
+/* ---- Stats grid ---- */
+.stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
+.stat-box { background:#121826; border:1px solid #1e2536; border-radius:12px; padding:14px 16px; }
+.stat-label { font-size:11.5px; color:#8891a5; text-transform:uppercase; letter-spacing:0.4px; margin-bottom:6px; }
+.stat-value { font-size:20px; font-weight:700; color:#4fd1ff; }
+
+/* ---- Debug panel ---- */
+#debug {
+    display:none; background:#0a0e17; border:1px solid #1e2536; border-radius:12px;
+    padding:12px; font-family:"SF Mono",Consolas,monospace; font-size:11px; max-height:260px;
+    overflow-y:auto; white-space:pre-wrap; color:#7ee787;
+}
+#debug.show { display:block; }
+#debug .err { color:#ff6b6b; }
+#debug .warn { color:#ffcc4d; }
+#debug .info { color:#66ccff; }
+#debug .line { padding:2px 0; border-bottom:1px solid rgba(255,255,255,0.03); }
+</style>
+</head>
+<body>
+
+<div class="app">
+
+    <div class="header-card">
+        <div class="app-icon">▶</div>
+        <div class="header-text">
+            <div class="header-title">PW Live Player</div>
+            <div class="header-sub">HLS Proxy Streaming</div>
+        </div>
+        <div class="status-badge off" id="statusBadge">
+            <div class="status-dot"></div>
+            <span id="statusText">Offline</span>
+        </div>
+    </div>
+
+    <div class="controls-card">
+        <div class="field-label">Proxy Base (khali = same origin auto-detect)</div>
+        <input type="text" class="proxy-input" id="proxyBase" placeholder="https://luv-plryr-men-peebdloo-main.onrender.com" value="https://luv-plryr-men-peebdloo-main.onrender.com">
+
+        <div class="btn-row">
+            <button class="btn btn-play" id="playBtn">▶ Play Stream</button>
+            <button class="btn btn-stop" id="stopBtn">■ Stop</button>
+        </div>
+        <button class="btn-debug" id="debugBtn">🐞 Debug Logs</button>
+    </div>
+
+    <div class="player-card">
+        <div class="player-wrapper">
+            <div class="loading" id="loading">
+                <div class="spinner"></div>
+                <div id="loadingText">Idle — tap Play Stream</div>
+            </div>
+
+            <div class="top-bar">
+                <div class="live-badge">
+                    <div class="live-dot" id="liveDot" style="display:none;"></div>
+                    <span class="live-text" id="liveLabel" style="display:none;">LIVE</span>
+                    <span class="domain-text" id="domainText"></span>
+                </div>
+                <select class="quality-select" id="qualitySelect" style="display:none;">
+                    <option value="-1">Auto</option>
+                </select>
+            </div>
+
+            <button class="tap-play" id="tapPlay">▶ Tap to Play</button>
+            <video id="video" playsinline muted></video>
+        </div>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-box">
+            <div class="stat-label">Quality</div>
+            <div class="stat-value" id="statQuality">--</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Bitrate</div>
+            <div class="stat-value" id="statBitrate">0 kbps</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Buffer</div>
+            <div class="stat-value" id="statBuffer">0.0s</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Latency</div>
+            <div class="stat-value" id="statLatency">--</div>
+        </div>
+    </div>
+
+    <div id="debug"></div>
+
+</div>
+
+<script>
+(function() {
+    // ============ CONFIG ============
+    // Original CDN m3u8 URL (put your signed CloudFront/etc URL here)
+    const ORIGINAL_URL = "https://d3m1sq3dodf0v9.cloudfront.net/index_8.m3u8?Signature=GjlH25IKLw%7EKRTCNj%7EK5fbBEItIb4J4lzOnwqOktJNX%7EKVOJVqhem0UKApum1s6l6zpkeVEouQxrp4WIxVYhbYEJ-LJOSw6g6fVXq1ELKF0btqm5muKK6LOTwCinVHqDIN03gMU%7EveEozBy4jaaAS8MzQFpjAJBfyAjJ02B%7EaXBi5orBPwMlTT3PXg8RhqUDmyZR4wrI7P8Zh1hF7gANGzKMoxhILonE7rwZxeYthpzBb0pRgyRzqmwnEW2mWjpn0sg5z4FLYy4oNGiAcYhLSsfj7kLlPMPfCa1cxzQOOq4zNwDiLvIgM-iZQx%7Ewa8iv4AhLCELqmP-nczt6dCmBsg__&Key-Pair-Id=APKAXVKMENFCRKTG5XE2&Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly9kM20xc3EzZG9kZjB2OS5jbG91ZGZyb250Lm5ldC8qIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzg3MzA0OTkyfSwiRGF0ZUdyZWF0ZXJUaGFuIjp7IkFXUzpFcG9jaFRpbWUiOjQ0MzEyNTE4OH19fV19&start=1787290200"; // NOTE: this Policy's DateGreaterThan is still larger than DateLessThan — regenerate the signed URL correctly on your backend
+    const DEFAULT_PROXY_BASE = "https://luv-plryr-men-peebdloo-main.onrender.com";
+    const MAX_NETWORK_RETRIES = 5;
+    const RETRY_BACKOFF_MS = 2000;
+    const DEBUG_ENABLED_BY_DEFAULT = false;
+
+    // ============ ELEMENTS ============
+    const video = document.getElementById('video');
+    const loading = document.getElementById('loading');
+    const loadingText = document.getElementById('loadingText');
+    const tapPlay = document.getElementById('tapPlay');
+    const debugEl = document.getElementById('debug');
+    const debugBtn = document.getElementById('debugBtn');
+    const playBtn = document.getElementById('playBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const proxyBaseInput = document.getElementById('proxyBase');
+    const statusBadge = document.getElementById('statusBadge');
+    const statusText = document.getElementById('statusText');
+    const liveDot = document.getElementById('liveDot');
+    const liveLabel = document.getElementById('liveLabel');
+    const domainText = document.getElementById('domainText');
+    const qualitySelect = document.getElementById('qualitySelect');
+    const statQuality = document.getElementById('statQuality');
+    const statBitrate = document.getElementById('statBitrate');
+    const statBuffer = document.getElementById('statBuffer');
+    const statLatency = document.getElementById('statLatency');
+
+    let hls = null;
+    let networkRetryCount = 0;
+    let retryTimer = null;
+    let statsTimer = null;
+    let debugVisible = DEBUG_ENABLED_BY_DEFAULT;
+    debugEl.classList.toggle('show', debugVisible);
+    debugBtn.classList.toggle('active', debugVisible);
+
+    proxyBaseInput.value = DEFAULT_PROXY_BASE;
+
+    // ============ LOG HELPERS ============
+    function log(msg, type) {
+        console.log('[pw-player]', msg);
+        const line = document.createElement('div');
+        line.className = 'line' + (type ? ' ' + type : '');
+        const t = new Date().toLocaleTimeString();
+        line.textContent = '[' + t + '] ' + msg;
+        debugEl.appendChild(line);
+        debugEl.scrollTop = debugEl.scrollHeight;
+    }
+
+    function setStatus(isLive) {
+        statusBadge.classList.toggle('on', isLive);
+        statusBadge.classList.toggle('off', !isLive);
+        statusText.textContent = isLive ? 'Streaming' : 'Offline';
+        liveDot.style.display = isLive ? 'block' : 'none';
+        liveLabel.style.display = isLive ? 'inline' : 'none';
+    }
+
+    function fail(msg) {
+        loading.style.display = 'block';
+        loadingText.textContent = '✕ ' + msg;
+        loading.style.color = 'rgba(255,80,80,0.9)';
+        const spinner = loading.querySelector('.spinner');
+        if (spinner) spinner.style.display = 'none';
+        setStatus(false);
+        log(msg, 'err');
+    }
+
+    function resetLoadingUI() {
+        loading.style.display = 'block';
+        loading.style.color = 'rgba(255,255,255,0.6)';
+        const spinner = loading.querySelector('.spinner');
+        if (spinner) spinner.style.display = 'block';
+        loadingText.textContent = 'Loading...';
+    }
+
+    // ============ URL BUILDING ============
+    // Builds the effective playback URL through the proxy base.
+    // If proxy base is empty -> use the original URL directly (same-origin / no proxy).
+    // Otherwise -> send the FULL original URL to the proxy's /proxy?url= route.
+    // (Dynamic — works no matter which CDN domain the stream is on, so it
+    // can't go stale if the domain changes between streams.)
+    function buildPlaybackUrl(originalUrl, proxyBase) {
+        try {
+            const parsed = new URL(originalUrl);
+            domainText.textContent = parsed.hostname;
+
+            const base = (proxyBase || '').trim().replace(/\/+$/, '');
+            if (!base) {
+                return originalUrl; // same-origin auto-detect / no proxy
+            }
+            return base + '/proxy?url=' + encodeURIComponent(originalUrl);
+        } catch (e) {
+            log('Could not parse ORIGINAL_URL: ' + e.message, 'err');
+            return originalUrl;
+        }
+    }
+
+    // ============ STATS ============
+    function formatBitrate(bps) {
+        if (!bps || bps <= 0) return '0 kbps';
+        return Math.round(bps / 1000) + ' kbps';
+    }
+
+    function updateQualityLabel() {
+        if (!hls) { statQuality.textContent = '--'; return; }
+        if (hls.autoLevelEnabled) {
+            const lvl = hls.levels[hls.currentLevel];
+            statQuality.textContent = 'Auto' + (lvl ? ' (' + lvl.height + 'p)' : '');
+        } else {
+            const lvl = hls.levels[hls.currentLevel];
+            statQuality.textContent = lvl ? lvl.height + 'p' : '--';
+        }
+    }
+
+    function startStatsLoop() {
+        stopStatsLoop();
+        statsTimer = setInterval(function() {
+            // buffer
+            let bufferedSecs = 0;
+            if (video.buffered && video.buffered.length) {
+                try {
+                    bufferedSecs = Math.max(0, video.buffered.end(video.buffered.length - 1) - video.currentTime);
+                } catch (e) { /* ignore */ }
+            }
+            statBuffer.textContent = bufferedSecs.toFixed(1) + 's';
+
+            // bitrate
+            if (hls && hls.levels && hls.levels[hls.currentLevel]) {
+                statBitrate.textContent = formatBitrate(hls.levels[hls.currentLevel].bitrate);
+            }
+
+            // latency (live edge distance), if hls.js exposes it
+            if (hls && typeof hls.latency === 'number' && !isNaN(hls.latency)) {
+                statLatency.textContent = hls.latency.toFixed(1) + 's';
+            } else {
+                statLatency.textContent = '--';
+            }
+
+            updateQualityLabel();
+        }, 1000);
+    }
+
+    function stopStatsLoop() {
+        if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+    }
+
+    // ============ QUALITY SELECT ============
+    function populateQualityLevels() {
+        qualitySelect.innerHTML = '<option value="-1">Auto</option>';
+        if (!hls || !hls.levels) return;
+        hls.levels.forEach(function(level, idx) {
+            const opt = document.createElement('option');
+            opt.value = idx;
+            opt.textContent = (level.height || '?') + 'p';
+            qualitySelect.appendChild(opt);
+        });
+        qualitySelect.style.display = 'block';
+    }
+
+    qualitySelect.addEventListener('change', function() {
+        if (!hls) return;
+        const val = parseInt(qualitySelect.value, 10);
+        hls.currentLevel = val; // -1 = auto
+        log('Quality manually set to: ' + (val === -1 ? 'Auto' : qualitySelect.options[qualitySelect.selectedIndex].textContent), 'info');
+    });
+
+    // ============ PLAYBACK CONTROL ============
+    function tryPlay() {
+        const p = video.play();
+        if (p && p.catch) {
+            p.then(function() {
+                log('autoplay succeeded (muted)', 'info');
+            }).catch(function(e) {
+                log('autoplay blocked: ' + e.message, 'warn');
+                tapPlay.style.display = 'block';
+            });
+        }
+    }
+
+    tapPlay.addEventListener('click', function() {
+        video.muted = false;
+        video.play().then(function() {
+            tapPlay.style.display = 'none';
+        }).catch(function(e) {
+            log('manual play failed: ' + e.message, 'err');
+        });
+    });
+
+    function startStream() {
+        stopStream(); // clean any previous instance
+        resetLoadingUI();
+        networkRetryCount = 0;
+
+        const playbackUrl = buildPlaybackUrl(ORIGINAL_URL, proxyBaseInput.value);
+        log('Playback URL: ' + playbackUrl.slice(0, 100) + (playbackUrl.length > 100 ? '...' : ''), 'info');
+
+        if (typeof Hls === 'undefined') {
+            fail('hls.js failed to load (CDN blocked or offline).');
+            return;
+        }
+
+        if (Hls.isSupported()) {
+            log('Using hls.js (MSE) path', 'info');
+            hls = new Hls({
+                liveDurationInfinity: true,
+                enableWorker: true,
+                debug: false
+            });
+
+            hls.on(Hls.Events.MEDIA_ATTACHED, function() { log('media attached', 'info'); });
+
+            hls.on(Hls.Events.MANIFEST_PARSED, function(_, data) {
+                log('manifest parsed, levels: ' + (data.levels ? data.levels.length : '?'), 'info');
+                populateQualityLevels();
+                tryPlay();
+                setStatus(true);
+                startStatsLoop();
+            });
+
+            hls.on(Hls.Events.LEVEL_LOADED, function() { log('level loaded', 'info'); });
+            hls.on(Hls.Events.LEVEL_SWITCHED, function() { updateQualityLabel(); });
+
+            hls.on(Hls.Events.ERROR, function(_, data) {
+                log('hls.js event: ' + data.type + ' / ' + data.details + (data.fatal ? ' [FATAL]' : ''), data.fatal ? 'err' : 'warn');
+
+                if (data.fatal) {
+                    switch (data.type) {
+                        case Hls.ErrorTypes.NETWORK_ERROR:
+                            if (data.details === 'manifestLoadError' || data.details === 'manifestLoadTimeOut') {
+                                fail('Cannot load manifest — check proxy base / URL is reachable, not expired, and CORS is allowed.');
+                                break;
+                            }
+                            if (retryTimer) break; // retry already scheduled
+
+                            networkRetryCount++;
+                            if (networkRetryCount > MAX_NETWORK_RETRIES) {
+                                fail('Stream unreachable after ' + MAX_NETWORK_RETRIES + ' retries (' + data.details + ').');
+                                if (hls) hls.destroy();
+                                break;
+                            }
+
+                            const delay = RETRY_BACKOFF_MS * networkRetryCount;
+                            loadingText.textContent = 'Reconnecting... (' + networkRetryCount + '/' + MAX_NETWORK_RETRIES + ')';
+                            loading.style.display = 'block';
+                            log('network error — retrying in ' + delay + 'ms (attempt ' + networkRetryCount + '/' + MAX_NETWORK_RETRIES + ')', 'warn');
+
+                            retryTimer = setTimeout(function() {
+                                retryTimer = null;
+                                if (hls) hls.startLoad();
+                            }, delay);
+                            break;
+                        case Hls.ErrorTypes.MEDIA_ERROR:
+                            log('media error — attempting recovery...', 'warn');
+                            hls.recoverMediaError();
+                            break;
+                        default:
+                            fail('Unrecoverable hls.js error: ' + data.details);
+                            hls.destroy();
+                            break;
+                    }
+                }
+            });
+
+            hls.loadSource(playbackUrl);
+            hls.attachMedia(video);
+
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            log('Using native HLS path (Safari/iOS)', 'info');
+            video.src = playbackUrl;
+            video.addEventListener('loadedmetadata', function() {
+                tryPlay();
+                setStatus(true);
+                startStatsLoop();
+            }, { once: true });
+            video.addEventListener('error', function() {
+                fail('Native HLS failed to load source — check URL/CORS.');
+            }, { once: true });
+        } else {
+            fail('HLS not supported in this browser.');
+        }
+    }
+
+    function stopStream() {
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        stopStatsLoop();
+        if (hls) {
+            try { hls.destroy(); } catch (e) { /* ignore */ }
+            hls = null;
+        }
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        setStatus(false);
+        qualitySelect.style.display = 'none';
+        statQuality.textContent = '--';
+        statBitrate.textContent = '0 kbps';
+        statBuffer.textContent = '0.0s';
+        statLatency.textContent = '--';
+        loading.style.display = 'block';
+        loading.style.color = 'rgba(255,255,255,0.6)';
+        const spinner = loading.querySelector('.spinner');
+        if (spinner) spinner.style.display = 'block';
+        loadingText.textContent = 'Idle — tap Play Stream';
+    }
+
+    video.addEventListener('canplay', function() {
+        loading.style.display = 'none';
+        log('canplay fired — video should be visible now.', 'info');
+        networkRetryCount = 0;
+    });
+    video.addEventListener('playing', function() {
+        log('playback started', 'info');
+        networkRetryCount = 0;
+    });
+    video.addEventListener('stalled', function() { log('video stalled', 'warn'); });
+    video.addEventListener('waiting', function() { log('buffering...', 'warn'); });
+    video.addEventListener('error', function() {
+        const err = video.error;
+        let msg = 'Video element error';
+        if (err) {
+            const codes = {1:'ABORTED',2:'NETWORK',3:'DECODE',4:'SRC_NOT_SUPPORTED'};
+            msg += ' (' + (codes[err.code] || err.code) + ')';
+        }
+        fail(msg);
+    });
+
+    // ============ UI EVENTS ============
+    playBtn.addEventListener('click', startStream);
+    stopBtn.addEventListener('click', stopStream);
+    debugBtn.addEventListener('click', function() {
+        debugVisible = !debugVisible;
+        debugEl.classList.toggle('show', debugVisible);
+        debugBtn.classList.toggle('active', debugVisible);
+    });
+
+    // Initial idle state
+    setStatus(false);
+    log('Player ready. Set proxy base and tap Play Stream.', 'info');
+})();
+</script>
+
+</body>
+</html>
